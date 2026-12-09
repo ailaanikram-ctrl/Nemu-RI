@@ -37,39 +37,68 @@ function read() {
 
 /** Baca data dari versi Nemu lama sekali sahaja, supaya tugasan tidak hilang. */
 function migrate() {
-  const state = structuredClone(BLANK);
-  for (const key of LEGACY) {
-    let raw;
-    try { raw = JSON.parse(localStorage.getItem(key) || 'null'); } catch { continue; }
-    if (!raw) continue;
-    const rows = Array.isArray(raw) ? raw : Array.isArray(raw.tasks) ? raw.tasks : [];
-    for (const row of rows) {
-      const title = row.title || row.task || row.t;
-      if (!title) continue;
-      state.tasks.push({
-        id: row.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        title: String(title).slice(0, 200),
-        brief: row.brief || row.taskBrief || row.b || null,
-        owner: row.owner || null,
-        dueDate: row.dueDate || null,
-        dueAt: row.dueAt || row.due || (typeof row.d === 'number' ? new Date(row.d).toISOString() : null),
-        rawDue: row.rawDue || null,
-        dateOrigin: 'extracted',
-        repeat: row.repeat || 'Does not repeat',
-        priority: row.priority || 'Medium',
-        checklist: Array.isArray(row.checklist) ? row.checklist : [],
-        checklistDone: Array.isArray(row.checklistDone) ? row.checklistDone : [],
-        labels: Array.isArray(row.labels) ? row.labels : [],
-        warnings: [],
-        sourceText: row.sourceText || row.source || '',
-        status: row.status === 'done' || row.done ? 'done' : 'open',
-        createdAt: row.createdAt || new Date().toISOString(),
-        migratedFrom: key,
-      });
+  try {
+    const state = structuredClone(BLANK);
+    for (const key of LEGACY) {
+      let raw;
+      try { raw = JSON.parse(localStorage.getItem(key) || 'null'); } catch { continue; }
+      if (!raw) continue;
+      const rows = Array.isArray(raw) ? raw : Array.isArray(raw.tasks) ? raw.tasks : [];
+      for (const row of rows) {
+        const title = row.title || row.task || row.t;
+        if (!title) continue;
+
+        // Safe timestamp creation
+        let createdAt;
+        try {
+          createdAt = row.createdAt || new Date().toISOString();
+        } catch (dateError) {
+          console.error('[store.js] migrate: Date creation failed', dateError);
+          createdAt = row.createdAt || null;
+        }
+
+        // Safe dueAt conversion
+        let dueAt = row.dueAt || row.due || null;
+        if (typeof row.d === 'number') {
+          try {
+            dueAt = new Date(row.d).toISOString();
+          } catch (dateError) {
+            console.error('[store.js] migrate: Date conversion failed for row.d', dateError);
+            dueAt = null;
+          }
+        }
+
+        state.tasks.push({
+          id: row.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          title: String(title).slice(0, 200),
+          brief: row.brief || row.taskBrief || row.b || null,
+          owner: row.owner || null,
+          dueDate: row.dueDate || null,
+          dueAt: dueAt,
+          rawDue: row.rawDue || null,
+          dateOrigin: 'extracted',
+          repeat: row.repeat || 'Does not repeat',
+          priority: row.priority || 'Medium',
+          checklist: Array.isArray(row.checklist) ? row.checklist : [],
+          checklistDone: Array.isArray(row.checklistDone) ? row.checklistDone : [],
+          labels: Array.isArray(row.labels) ? row.labels : [],
+          warnings: [],
+          sourceText: row.sourceText || row.source || '',
+          status: row.status === 'done' || row.done ? 'done' : 'open',
+          createdAt: createdAt,
+          migratedFrom: key,
+        });
+      }
     }
+    if (state.tasks.length) write(state);
+    return state;
+  } catch (error) {
+    console.error('[store.js] migrate failed:', error);
+    console.error('[store.js] Error name:', error.name);
+    console.error('[store.js] Error message:', error.message);
+    console.error('[store.js] Error stack:', error.stack);
+    return structuredClone(BLANK);
   }
-  if (state.tasks.length) write(state);
-  return state;
 }
 
 function write(state) {
@@ -105,11 +134,31 @@ export const store = {
   },
 
   update(id, patch) {
-    const index = state.tasks.findIndex((t) => t.id === id);
-    if (index < 0) return null;
-    state.tasks[index] = { ...state.tasks[index], ...patch, updatedAt: new Date().toISOString() };
-    commit();
-    return state.tasks[index];
+    try {
+      const index = state.tasks.findIndex((t) => t.id === id);
+      if (index < 0) return null;
+
+      let timestamp;
+      try {
+        timestamp = new Date().toISOString();
+      } catch (dateError) {
+        console.error('[store.js] update: Date creation failed', dateError);
+        // Fallback: skip timestamp if Date fails
+        state.tasks[index] = { ...state.tasks[index], ...patch };
+        commit();
+        return state.tasks[index];
+      }
+
+      state.tasks[index] = { ...state.tasks[index], ...patch, updatedAt: timestamp };
+      commit();
+      return state.tasks[index];
+    } catch (error) {
+      console.error('[store.js] update failed:', error);
+      console.error('[store.js] Error name:', error.name);
+      console.error('[store.js] Error message:', error.message);
+      console.error('[store.js] Error stack:', error.stack);
+      return null;
+    }
   },
 
   remove(id) {
@@ -123,10 +172,30 @@ export const store = {
   },
 
   addCountdown(countdown) {
-    const id = `cd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    state.countdowns = [...state.countdowns, { ...countdown, id, createdAt: new Date().toISOString() }];
-    commit();
-    return id;
+    try {
+      const id = `cd-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+      let timestamp;
+      try {
+        timestamp = new Date().toISOString();
+      } catch (dateError) {
+        console.error('[store.js] addCountdown: Date creation failed', dateError);
+        // Fallback: skip createdAt if Date fails
+        state.countdowns = [...state.countdowns, { ...countdown, id }];
+        commit();
+        return id;
+      }
+
+      state.countdowns = [...state.countdowns, { ...countdown, id, createdAt: timestamp }];
+      commit();
+      return id;
+    } catch (error) {
+      console.error('[store.js] addCountdown failed:', error);
+      console.error('[store.js] Error name:', error.name);
+      console.error('[store.js] Error message:', error.message);
+      console.error('[store.js] Error stack:', error.stack);
+      return null;
+    }
   },
 
   updateCountdown(id, patch) {
